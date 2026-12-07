@@ -2,41 +2,62 @@
 
 [![CI](https://github.com/lorenzespinosa/depsweep/actions/workflows/ci.yml/badge.svg)](https://github.com/lorenzespinosa/depsweep/actions/workflows/ci.yml)
 
-A command line tool that upgrades in-range dependencies across many local git
-repos in one pass, a few repos at a time. Each repo's own test script (or
-build) is the gate for npm and pnpm repos, and any repo that fails the gate is
-put back exactly as it was. When a batch fails, the breaking package is
-found by bisection and named, and the rest of the batch still lands. The
-sweep runs in a temporary git worktree, so the repo itself never switches
-branches. It was built after a real sweep day on 2026-11-06 when more than
-20 repos were upgraded by hand, to make that day repeatable in minutes
-instead of hours.
+Upgrade in-range dependencies across many local git repos in one safe pass.
+
+**Why it exists:** keeping 20 or more small projects current by hand takes a
+full day, and one bad upgrade can quietly break a repo. depsweep makes that
+day repeatable in minutes, and it never leaves a repo broken.
+
+How it works: each repo's own test script (or build) is the gate for npm and
+pnpm repos, and any repo that fails the gate is put back exactly as it was.
+When a batch fails, the breaking package is found by bisection and named, and
+the rest of the batch still lands. The sweep runs in a temporary git
+worktree, so the repo itself never switches branches. Nothing is ever pushed.
 
 npm, pnpm and pip repos are supported. Python 3.11 or newer, standard library
 only at runtime, pytest for the test suite.
 
-## Install
+## Quick start
 
+Needs Python 3.11 or newer as `python3`, plus git. npm or pnpm only for the
+repos you sweep.
+
+    git clone https://github.com/lorenzespinosa/depsweep.git
+    cd depsweep
+    python3 -m venv .venv
+    . .venv/bin/activate
     pip install .
+    python -B smoke/run_smoke.py      # offline demo on a planted fixture tree
+    depsweep .. --dry-run --max-depth 1   # plan for the repos next to this one, changes nothing
+
+Install from this repository, not from PyPI: the `depsweep` name on PyPI
+belongs to an unrelated project.
+
+Sample output of a dry run over two Node.js repos (real run):
+
+    [1/2] n8n-diff
+    [2/2] n8n-lint
+    repo      upgraded  majors              held  verify  state
+    --------  --------  ------------------  ----  ------  -------
+    n8n-diff  -         -                   -     -       dry-run
+    n8n-lint  -         chalk 5.6.2->6.0.1  -     -       dry-run
+    2 repo(s): 2 dry-run
 
 For development:
 
-    pip install -e .[dev]
-    pytest
+    pip install -e ".[dev]"
+    python -m pytest
 
-## Use it with your AI
-
-The repo ships a ready-made skill file (`skill/SKILL.md`). Copy that folder
-into your AI assistant's skills directory and it will know when and how to
-run depsweep, including the safety rules.
-
-## Quick start
+## Everyday use
 
     depsweep ~/code --dry-run     # see what would happen, change nothing
     depsweep ~/code               # do the sweep
     depsweep ~/code --include "apps/*" --exclude "*legacy*"   # sweep a slice
     depsweep ~/code --jobs 8      # more repos in parallel
     depsweep ~/code --html out.html   # also write a self-contained HTML report
+
+The repo also ships `skill/SKILL.md` and `AGENTS.md`: short operating notes
+for running depsweep from another tool or script, including the safety rules.
 
 The full option set:
 
@@ -211,10 +232,29 @@ report is cheap to keep next to a run log.
 - Optional opening of one pull request per repo (off by default, never
   automatic).
 
-## License
-
-MIT, see [LICENSE](LICENSE).
-
 ## Limitations
 
 - Python environment markers (`pkg>=1; python_version < "3.12"`) are not evaluated: the marker is dropped and the requirement is treated as unconditional. Use `--exclude` for requirements that must only apply on other platforms or Python versions.
+- For pip repos, `majors` only shows a new major when the declared range itself admits it. depsweep asks pip's resolver what the range allows and does not look up the newest release on the index.
+- No bisection for pip repos yet; a failing `pip check` restores the whole batch.
+- The gate is only as good as each repo's own tests. A repo with no tests and no build is gated on a clean install alone.
+
+## Related tools
+
+Small command line tools by the same author, built the same way: offline
+tests, plain reports, safe defaults.
+
+- [n8n-lint](https://github.com/lorenzespinosa/n8n-lint): static checks for exported n8n workflow JSON, built for CI.
+- [n8n-audit](https://github.com/lorenzespinosa/n8n-audit): scored health report for a folder of n8n workflows.
+- [n8n-diff](https://github.com/lorenzespinosa/n8n-diff): what really changed between two n8n workflow exports.
+
+## Support and contact
+
+Built and maintained by Lorenz Leslie Espinosa, IT systems and automation
+consultant. For help setting this up, a review of your automations, or
+ongoing support, visit [lorenzespinosa.com](https://lorenzespinosa.com).
+Please leave client names and confidential details out of a first message.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

@@ -4,6 +4,8 @@ Rules (v1, npm only):
 
 - exact version pin in package.json  -> HOLD ("exact pin"), even across majors
 - wanted crosses a major             -> MAJOR (listed, never installed)
+- latest on a newer major than
+  current (not pinned or held)       -> MAJOR too, next to any in-range UPGRADE
 - caret/tilde range, same major,
   wanted newer than current          -> UPGRADE via ``npm install pkg@wanted``
 - any other range style              -> HOLD ("range not auto-upgraded")
@@ -85,4 +87,21 @@ def build_plan(package_json: dict, outdated: dict) -> Plan:
             majors.append(item)
         elif isinstance(item, Held):
             held.append(item)
+        if name in declared and not isinstance(item, (Major, Held)):
+            # A caret or tilde range never lets wanted cross a major, so a
+            # waiting major only shows up in npm's ``latest`` field.
+            newer = _newer_major(
+                name, str(info.get("current") or ""), str(info.get("latest") or "")
+            )
+            if newer is not None:
+                majors.append(newer)
     return Plan(tuple(upgrades), tuple(majors), tuple(held))
+
+
+def _newer_major(name: str, current: str, latest: str) -> Major | None:
+    """A Major when ``latest`` sits on a higher major than ``current``."""
+    try:
+        cur, new = Version(current.strip()), Version(latest.strip())
+    except ValueError:
+        return None
+    return Major(name, current.strip(), latest.strip()) if new.major > cur.major else None

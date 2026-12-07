@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: the `majors` column now lists a newer major version for npm and
+  pnpm packages declared with a caret or tilde range. Before, it compared
+  only the in-range `wanted` version, which never crosses a major, so new
+  majors were never shown for the most common range style.
+- README: quick start verified end to end, sample output, limitations,
+  related tools, support and contact. A note that the `depsweep` name on
+  PyPI belongs to an unrelated project.
+- CI: current action versions; weekly update checks for the actions too.
+
 ## 0.3.0 - 2026-11-07
 
 - Bisection when the gate fails. A failing batch is no longer reverted

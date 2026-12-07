@@ -16,7 +16,7 @@ class Upgrade:
 
 @dataclass(frozen=True)
 class Major:
-    """A package whose wanted version crosses a major. Listed, never installed."""
+    """A package with a newer major available. Listed, never installed."""
 
     name: str
     current: str

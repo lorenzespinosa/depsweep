@@ -112,3 +112,28 @@ def test_build_plan_sorts_and_buckets():
 def test_build_plan_empty_outdated():
     plan = build_plan({"dependencies": {"a": "^1.0.0"}}, {})
     assert plan.upgrades == () and plan.majors == () and plan.held == ()
+
+
+def test_build_plan_lists_latest_major_for_caret_range():
+    # npm keeps wanted inside ^5, so the waiting major only shows in latest.
+    package = {"dependencies": {"chalk": "^5.3.0", "kit": "^1.0.0"}}
+    outdated = {
+        "chalk": {"current": "5.6.2", "wanted": "5.6.2", "latest": "6.0.1"},
+        "kit": {"current": "1.0.0", "wanted": "1.2.0", "latest": "2.0.0"},
+    }
+    plan = build_plan(package, outdated)
+    assert plan.upgrades == (Upgrade("kit", "1.0.0", "1.2.0"),)
+    assert plan.majors == (Major("chalk", "5.6.2", "6.0.1"), Major("kit", "1.0.0", "2.0.0"))
+    assert plan.held == ()
+
+
+def test_build_plan_latest_major_skips_pins_transitives_and_missing():
+    package = {"dependencies": {"pin": "1.0.0", "gone": "^1.0.0"}}
+    outdated = {
+        "pin": {"current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        "gone": {"wanted": "1.1.0", "latest": "2.0.0"},
+        "deep": {"current": "1.0.0", "wanted": "1.0.0", "latest": "3.0.0"},
+    }
+    plan = build_plan(package, outdated)
+    assert plan.majors == ()
+    assert [h.name for h in plan.held] == ["pin"]
