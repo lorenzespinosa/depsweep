@@ -41,6 +41,27 @@ from .models import (
 
 _COULD_NOT_ISOLATE = "could not isolate the failing upgrade; whole batch reverted"
 
+# Registry config npm and pnpm read from the project root. A worktree holds
+# tracked files only, so an ignored copy (usually one with a token) would be
+# missing there and installs would fall back to the public registry.
+_PROJECT_CONFIGS = (".npmrc",)
+
+
+def _carry_project_config(repo: Path, work_dir: Path) -> str | None:
+    """Copy untracked registry config from the repo into the worktree.
+
+    Returns an error reason, or None. A copied file must be git-ignored in
+    the worktree, so the sweep commit can never pick it up."""
+    for name in _PROJECT_CONFIGS:
+        source, target = repo / name, work_dir / name
+        if not source.is_file() or target.exists():
+            continue  # absent, or tracked and already checked out
+        shutil.copy2(source, target)
+        if not gitops.is_ignored(work_dir, name):
+            target.unlink(missing_ok=True)
+            return f"{name} is untracked but not git-ignored; refusing to sweep"
+    return None
+
 
 def run_node_sweep(
     repo: Path,
@@ -135,6 +156,16 @@ def _sweep_in_worktree(
                 STATE_ERROR,
                 manager=tool.name,
                 reason="could not create a worktree for this repo",
+                upgrades=plan.upgrades,
+                **lists,
+            )
+        config_error = _carry_project_config(repo, work_dir)
+        if config_error is not None:
+            return RepoResult(
+                rel_name,
+                STATE_ERROR,
+                manager=tool.name,
+                reason=config_error,
                 upgrades=plan.upgrades,
                 **lists,
             )

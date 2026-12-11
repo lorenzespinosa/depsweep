@@ -175,9 +175,20 @@ def cmd_run(args):
     return override_exit(script, 0)
 
 
+def record_npmrc(args):
+    """Append ``<command> <first .npmrc line or MISSING>`` to
+    ``<repo>.npmrc.log`` in the fixtures dir, so tests can see which
+    registry config each call ran with (npm and pnpm read it from cwd)."""
+    npmrc = Path.cwd() / ".npmrc"
+    seen = npmrc.read_text().splitlines()[0] if npmrc.is_file() else "MISSING"
+    with open(FIXTURES / f"{REPO}.npmrc.log", "a") as fh:
+        fh.write(f"{args[0] if args else ''} {seen}\n")
+
+
 def main():
     args = sys.argv[1:]
     log_invocation(args)
+    record_npmrc(args)
     if not args:
         return 0
     if args[0] == "outdated":
