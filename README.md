@@ -2,20 +2,11 @@
 
 [![CI](https://github.com/lorenzespinosa/depsweep/actions/workflows/ci.yml/badge.svg)](https://github.com/lorenzespinosa/depsweep/actions/workflows/ci.yml)
 
-Upgrade in-range dependencies across many local git repos in one safe pass.
+Update dependencies across local projects without guessing which projects passed their checks. Start with a dry run, then [read the sample output](#the-output) to see how to review a batch.
 
-**Why it exists:** keeping 20 or more small projects current by hand takes a
-full day, and one bad upgrade can quietly break a repo. depsweep makes that
-day repeatable in minutes, and it never leaves a repo broken.
+For npm and pnpm, depsweep tries updates within the declared version ranges in temporary Git worktrees. It runs the project's checks and can narrow a failing batch down to individual packages. For pip, it works in the project's virtual environment and uses `pip check`.
 
-How it works: each repo's own test script (or build) is the gate for npm and
-pnpm repos, and any repo that fails the gate is put back exactly as it was.
-When a batch fails, the breaking package is found by bisection and named, and
-the rest of the batch still lands. The sweep runs in a temporary git
-worktree, so the repo itself never switches branches. Nothing is ever pushed.
-
-npm, pnpm and pip repos are supported. Python 3.11 or newer, standard library
-only at runtime, pytest for the test suite.
+A passing check only covers what the project tests. Read the [limitations](#limitations) before applying changes. Nothing is pushed. Requires Python 3.11 or newer.
 
 ## Quick start
 
