@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -68,10 +69,13 @@ _REQ_RE = re.compile(
 # anything exotic fail this and are held, never passed on.
 _SAFE_SPEC_RE = re.compile(r"^[A-Za-z0-9._\[\]>=<~!,;*+-]+$")
 
-# requirements.txt option lines that decide where pip looks for packages.
+# requirements.txt option lines that decide where pip looks for packages:
+# exactly one option and its one value, nothing chained after it (a chained
+# "-e" or "-r" would bypass the requirement allowlist).
 _INDEX_OPT_RE = re.compile(
-    r"^(?:-i|-f|--index-url|--extra-index-url|--find-links|--no-index|--trusted-host)"
-    r"(?:[\s=]|$)"
+    r"^(?:(?P<long>--index-url|--extra-index-url|--find-links|--trusted-host)[ =](?P<lval>\S+)"
+    r"|(?P<short>-[if]) ?(?P<sval>\S+)"
+    r"|--no-index)$"
 )
 # pip's comment rule: "#" at line start or after whitespace (URLs keep "#").
 _COMMENT_RE = re.compile(r"(?:^|\s)#.*$")
@@ -197,8 +201,15 @@ def read_index_options(repo: Path) -> tuple[str, ...]:
     options = []
     for line in lines:
         text = _COMMENT_RE.sub("", line).strip()
-        if _INDEX_OPT_RE.match(text):
-            options.append(text)
+        match = _INDEX_OPT_RE.match(text)
+        if match is None:
+            continue
+        option = match.group("long") or match.group("short")
+        value = match.group("lval") or match.group("sval")
+        if option in ("--find-links", "-f") and "://" not in value and not Path(value).is_absolute():
+            # pip reads the generated file from a temp dir: anchor to the repo
+            text = f"--find-links {shlex.quote(str(repo / value))}"
+        options.append(text)
     return tuple(options)
 
 
