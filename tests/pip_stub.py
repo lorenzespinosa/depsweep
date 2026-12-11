@@ -119,8 +119,20 @@ def cmd_check():
     return override_exit("check", 0)
 
 
+def record_requirement_file(args):
+    """Append the full text of a ``-r FILE`` to ``<repo>.reqfiles.log`` in
+    the fixtures dir, one block per call, so tests can see every option
+    line depsweep handed to pip (index URLs included)."""
+    text = requirement_in(args)
+    if text is None:
+        return
+    with open(FIXTURES / f"{REPO}.reqfiles.log", "a") as fh:
+        fh.write(f"--- {args[0]}{' --dry-run' if '--dry-run' in args else ''}\n{text}\n")
+
+
 def pip_main(args):
     log_invocation(args)
+    record_requirement_file(args)
     if not args:
         return 0
     if args[0] == "list":
