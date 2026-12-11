@@ -17,6 +17,12 @@ always driven with ``-r <file>``: requirement text read from a repo never
 appears inside a command line, it is written to a temp file after passing a
 strict character allowlist. Every subprocess call uses the argument list
 form with shell=False.
+
+Index options: the index lines of requirements.txt (``--index-url``,
+``--extra-index-url``, ``--find-links``, ``--no-index``, ``--trusted-host``)
+are copied into every generated requirement file. Without them pip would
+resolve and install private package names from the default public index
+(dependency confusion).
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -61,6 +68,17 @@ _REQ_RE = re.compile(
 # extras brackets, PEP 440 specifier operators and versions. URLs and
 # anything exotic fail this and are held, never passed on.
 _SAFE_SPEC_RE = re.compile(r"^[A-Za-z0-9._\[\]>=<~!,;*+-]+$")
+
+# requirements.txt option lines that decide where pip looks for packages:
+# exactly one option and its one value, nothing chained after it (a chained
+# "-e" or "-r" would bypass the requirement allowlist).
+_INDEX_OPT_RE = re.compile(
+    r"^(?:(?P<long>--index-url|--extra-index-url|--find-links|--trusted-host)[ =](?P<lval>\S+)"
+    r"|(?P<short>-[if]) ?(?P<sval>\S+)"
+    r"|--no-index)$"
+)
+# pip's comment rule: "#" at line start or after whitespace (URLs keep "#").
+_COMMENT_RE = re.compile(r"(?:^|\s)#.*$")
 
 
 def norm(name: str) -> str:
@@ -168,6 +186,33 @@ def read_requirements(repo: Path) -> tuple[dict[str, Requirement], str | None]:
     return declared, None
 
 
+def read_index_options(repo: Path) -> tuple[str, ...]:
+    """The index option lines of requirements.txt, comments stripped, in
+    file order. Empty for a PEP 621 project or an unreadable file; pip's
+    own config (pip.conf, PIP_INDEX_URL) still applies through the
+    inherited environment."""
+    path = repo / "requirements.txt"
+    if not path.is_file():
+        return ()
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return ()
+    options = []
+    for line in lines:
+        text = _COMMENT_RE.sub("", line).strip()
+        match = _INDEX_OPT_RE.match(text)
+        if match is None:
+            continue
+        option = match.group("long") or match.group("short")
+        value = match.group("lval") or match.group("sval")
+        if option in ("--find-links", "-f") and "://" not in value and not Path(value).is_absolute():
+            # pip reads the generated file from a temp dir: anchor to the repo
+            text = f"--find-links {shlex.quote(str(repo / value))}"
+        options.append(text)
+    return tuple(options)
+
+
 def find_venv_bin(repo: Path) -> tuple[Path | None, str | None]:
     """The project's own venv bin directory (``.venv`` then ``venv``).
 
@@ -222,14 +267,15 @@ def _pip(repo: Path, venv_bin: Path, *args: str) -> subprocess.CompletedProcess[
 
 
 @contextmanager
-def _requirement_file(text: str) -> Iterator[Path]:
-    """A one-line temp requirements file, so requirement text is read by pip
-    from a file depsweep wrote, never spliced into a command line."""
+def _requirement_file(text: str, options: tuple[str, ...] = ()) -> Iterator[Path]:
+    """A temp requirements file: the requirement line, then the project's
+    index options. Requirement text is read by pip from a file depsweep
+    wrote, never spliced into a command line."""
     fd, name = tempfile.mkstemp(prefix="depsweep-req-", suffix=".txt")
     path = Path(name)
     try:
         with os.fdopen(fd, "w") as fh:
-            fh.write(text + "\n")
+            fh.write("\n".join((text, *options)) + "\n")
         yield path
     finally:
         path.unlink(missing_ok=True)
@@ -266,7 +312,9 @@ def installed_versions(repo: Path, venv_bin: Path) -> dict[str, str]:
     }
 
 
-def resolve_wanted(repo: Path, venv_bin: Path, req: Requirement) -> str | None:
+def resolve_wanted(
+    repo: Path, venv_bin: Path, req: Requirement, options: tuple[str, ...] = ()
+) -> str | None:
     """The newest version pip's resolver would install for this requirement.
 
     ``pip install --dry-run --ignore-installed --report -`` resolves without
@@ -275,7 +323,7 @@ def resolve_wanted(repo: Path, venv_bin: Path, req: Requirement) -> str | None:
     """
     if not req.safe:
         return None
-    with _requirement_file(req.install_spec) as reqfile:
+    with _requirement_file(req.install_spec, options) as reqfile:
         proc = _pip(
             repo,
             venv_bin,
@@ -307,16 +355,20 @@ def resolve_wanted(repo: Path, venv_bin: Path, req: Requirement) -> str | None:
 
 
 def install_version(
-    repo: Path, venv_bin: Path, req: Requirement, version: str
+    repo: Path,
+    venv_bin: Path,
+    req: Requirement,
+    version: str,
+    options: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
-    with _requirement_file(req.pin(version)) as reqfile:
+    with _requirement_file(req.pin(version), options) as reqfile:
         return _pip(repo, venv_bin, "install", "--upgrade", "-r", reqfile)
 
 
 def install_requirement(
-    repo: Path, venv_bin: Path, req: Requirement
+    repo: Path, venv_bin: Path, req: Requirement, options: tuple[str, ...] = ()
 ) -> subprocess.CompletedProcess[str]:
-    with _requirement_file(req.install_spec) as reqfile:
+    with _requirement_file(req.install_spec, options) as reqfile:
         return _pip(repo, venv_bin, "install", "-r", reqfile)
 
 
@@ -377,6 +429,7 @@ def sweep_pip_repo(repo: Path, rel_name: str, dry_run: bool = False) -> RepoResu
         return RepoResult(rel_name, STATE_ERROR, manager="pip", reason=error)
     if not declared:
         return RepoResult(rel_name, STATE_CLEAN, manager="pip")
+    index_opts = read_index_options(repo)
 
     scratch: Path | None = None  # the venv dir to delete afterwards
     venv_bin, venv_error = find_venv_bin(repo)
@@ -414,7 +467,7 @@ def sweep_pip_repo(repo: Path, rel_name: str, dry_run: bool = False) -> RepoResu
             for key, req in declared.items():
                 if req.direct:
                     continue  # held anyway; a URL is never resolver input
-                version = resolve_wanted(repo, venv_bin, req)
+                version = resolve_wanted(repo, venv_bin, req, index_opts)
                 if version is not None:
                     wanted[key] = version
         except ResolverError as exc:
@@ -438,9 +491,9 @@ def sweep_pip_repo(repo: Path, rel_name: str, dry_run: bool = False) -> RepoResu
             req = declared[norm(upgrade.name)]
             old = current.get(norm(upgrade.name), "")
             proc = (
-                install_version(repo, venv_bin, req, upgrade.wanted)
+                install_version(repo, venv_bin, req, upgrade.wanted, index_opts)
                 if old
-                else install_requirement(repo, venv_bin, req)
+                else install_requirement(repo, venv_bin, req, index_opts)
             )
             if proc.returncode != 0:
                 failure = f"install failed: {upgrade.name}@{upgrade.wanted}"
@@ -458,7 +511,7 @@ def sweep_pip_repo(repo: Path, rel_name: str, dry_run: bool = False) -> RepoResu
                 failure = "verify failed: pip check"
 
         if failure is not None:
-            rollback_ok = _restore(repo, venv_bin, applied)
+            rollback_ok = _restore(repo, venv_bin, applied, index_opts)
             if not rollback_ok:
                 return RepoResult(
                     rel_name,
@@ -479,7 +532,12 @@ def sweep_pip_repo(repo: Path, rel_name: str, dry_run: bool = False) -> RepoResu
             shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _restore(repo: Path, venv_bin: Path, applied: list[tuple[Requirement, str]]) -> bool:
+def _restore(
+    repo: Path,
+    venv_bin: Path,
+    applied: list[tuple[Requirement, str]],
+    options: tuple[str, ...] = (),
+) -> bool:
     """Put the environment back the way it was found. Fresh installs (no
     previous version) are uninstalled; previous versions are reinstalled.
     Returns True only when every restore step succeeded; the caller reports
@@ -487,7 +545,7 @@ def _restore(repo: Path, venv_bin: Path, applied: list[tuple[Requirement, str]])
     ok = True
     for req, old in applied:
         if old:
-            if install_version(repo, venv_bin, req, old).returncode != 0:
+            if install_version(repo, venv_bin, req, old, options).returncode != 0:
                 print(f"depsweep: could not restore {req.name}=={old}", file=sys.stderr)
                 ok = False
         else:

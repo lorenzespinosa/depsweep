@@ -192,3 +192,52 @@ def test_pip_repos_are_swept_in_place_even_with_worktrees(
     assert result.status == STATE_APPLIED
     assert gitops.worktree_list(repo) == [str(repo)]
     assert gitops.current_branch(repo) == "main"
+
+
+PRIVATE_NPMRC = "registry=https://npm.corp.example/\n//npm.corp.example/:_authToken=${NPM_TOKEN}\n"
+
+
+def _ignored_npmrc_repo(repo_factory, name, pnpm=False):
+    """A clean repo whose .npmrc is git-ignored, the usual setup when it
+    holds a registry token."""
+    repo = repo_factory(name, package=ALPHA, outdated=ALPHA_OUTDATED, pnpm=pnpm)
+    (repo / ".gitignore").write_text(".npmrc\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore npmrc")
+    (repo / ".npmrc").write_text(PRIVATE_NPMRC)
+    return repo
+
+
+def _npmrc_seen(npm_env, name):
+    return (npm_env.fixtures / f"{name}.npmrc.log").read_text().splitlines()
+
+
+def test_worktree_installs_use_the_repos_ignored_npmrc(
+    repo_factory, npm_env, worktree_sandbox
+):
+    """Dependency confusion guard: installs in the worktree must use the
+    repo's private registry config, not the public default."""
+    repo = _ignored_npmrc_repo(repo_factory, "privnpm")
+    result = sweep_repo(repo, "privnpm", "dep-sweep-test")
+    assert result.status == STATE_BRANCH_LEFT
+    seen = _npmrc_seen(npm_env, "privnpm")
+    installs = [ln for ln in seen if ln.split(" ", 1)[0] in ("install", "add", "run")]
+    assert installs, "the sweep ran installs and the gate"
+    for line in installs:
+        assert line.endswith("registry=https://npm.corp.example/"), line
+    # The copied config never lands in the sweep commit.
+    tree = git(repo, "ls-tree", "-r", "--name-only", "dep-sweep-test")
+    assert ".npmrc" not in tree.split()
+    assert list(worktree_sandbox.iterdir()) == []
+
+
+def test_worktree_pnpm_installs_use_the_repos_ignored_npmrc(
+    repo_factory, npm_env, worktree_sandbox
+):
+    repo = _ignored_npmrc_repo(repo_factory, "privpnpm", pnpm=True)
+    sweep_repo(repo, "privpnpm", "dep-sweep-test")
+    seen = _npmrc_seen(npm_env, "privpnpm")
+    adds = [ln for ln in seen if ln.split(" ", 1)[0] in ("install", "add")]
+    assert adds
+    for line in adds:
+        assert line.endswith("registry=https://npm.corp.example/"), line

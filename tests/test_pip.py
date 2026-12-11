@@ -19,6 +19,7 @@ from depsweep.pip import (
     build_plan,
     norm,
     parse_requirement,
+    read_index_options,
 )
 from depsweep.sweep import sweep_repo
 
@@ -55,6 +56,69 @@ def test_parse_marks_direct_url_references():
     parsed = parse_requirement("mylib @ https://example.com/mylib.whl")
     assert parsed.direct is True
     assert parsed.spec.startswith("@")
+
+
+def test_index_options_are_read_from_requirements(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "--index-url https://pypi.corp.example/simple  # private\n"
+        "-i https://alt.example/simple\n"
+        "--extra-index-url=https://extra.example/simple\n"
+        "--find-links ./wheels\n"
+        "-f /opt/wheels\n"
+        "--no-index\n"
+        "--trusted-host pypi.corp.example\n"
+        "-r other.txt\n"
+        "-e .\n"
+        "requests>=2.0\n"
+    )
+    assert read_index_options(tmp_path) == (
+        "--index-url https://pypi.corp.example/simple",
+        "-i https://alt.example/simple",
+        "--extra-index-url=https://extra.example/simple",
+        f"--find-links {tmp_path / 'wheels'}",
+        "-f /opt/wheels",
+        "--no-index",
+        "--trusted-host pypi.corp.example",
+    )
+
+
+def test_index_options_never_carry_extra_options(tmp_path):
+    """One option and at most one value per line. Anything chained after
+    it (an editable install, an include) would bypass the requirement
+    allowlist, so the whole line is dropped."""
+    (tmp_path / "requirements.txt").write_text(
+        "--index-url https://x.example/simple -e git+https://evil.example/x\n"
+        "-i https://x.example/simple -r /etc/other.txt\n"
+        "--extra-index-url https://ok.example/simple\n"
+    )
+    assert read_index_options(tmp_path) == ("--extra-index-url https://ok.example/simple",)
+
+
+def test_index_options_accept_glued_short_forms(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "-ihttps://pypi.corp.example/simple\n-f/opt/wheels\n"
+    )
+    assert read_index_options(tmp_path) == (
+        "-ihttps://pypi.corp.example/simple",
+        "-f/opt/wheels",
+    )
+
+
+def test_relative_find_links_are_anchored_to_the_repo(tmp_path):
+    """pip reads the generated file from a temp dir, so a relative path
+    must point at the repo, never at a directory next to the temp file."""
+    (tmp_path / "requirements.txt").write_text(
+        "--find-links ./wheels\n-f wheels2\n--find-links=https://w.example/\n"
+    )
+    assert read_index_options(tmp_path) == (
+        f"--find-links {tmp_path / 'wheels'}",
+        f"--find-links {tmp_path / 'wheels2'}",
+        "--find-links=https://w.example/",
+    )
+
+
+def test_index_options_empty_without_requirements_file(tmp_path):
+    assert read_index_options(tmp_path) == ()
 
 
 def test_requirement_allowlist_rejects_exotic_text():
@@ -337,6 +401,66 @@ def test_pip_scratch_dry_run_leaves_no_venv_behind(pip_repo_factory, pip_env):
 
 
 # --- PEP 621 pyproject projects -----------------------------------------------
+
+
+PRIVATE_REQS = (
+    "--index-url https://pypi.corp.example/simple\n"
+    "--trusted-host pypi.corp.example\n"
+    "requests>=2.0\n"
+    "rich>=13.4\n"
+)
+
+
+def _reqfile_blocks(pip_env, repo_name):
+    """Each requirement file depsweep handed to pip, as (header, text)."""
+    log = pip_env.fixtures / f"{repo_name}.reqfiles.log"
+    blocks, header, lines = [], None, []
+    for line in log.read_text().splitlines():
+        if line.startswith("--- "):
+            if header is not None:
+                blocks.append((header, "\n".join(lines)))
+            header, lines = line, []
+        else:
+            lines.append(line)
+    if header is not None:
+        blocks.append((header, "\n".join(lines)))
+    return blocks
+
+
+def test_pip_private_index_reaches_resolver_and_installs(pip_repo_factory, pip_env):
+    """Dependency confusion guard: every pip call that resolves or installs
+    must carry the project's own index options, never fall back to PyPI."""
+    repo = pip_repo_factory(
+        "privpy",
+        requirements=PRIVATE_REQS,
+        installed={"requests": "2.31.0", "rich": "13.4.0"},
+        resolve={"requests": "2.32.0", "rich": "13.9.4"},
+    )
+    result = sweep_repo(repo, "privpy", "dep-sweep-test")
+    assert result.status == STATE_APPLIED
+
+    blocks = _reqfile_blocks(pip_env, "privpy")
+    assert any("--dry-run" in header for header, _ in blocks)   # resolver ran
+    assert any("--dry-run" not in header for header, _ in blocks)  # installs ran
+    for _, text in blocks:
+        assert "--index-url https://pypi.corp.example/simple" in text
+        assert "--trusted-host pypi.corp.example" in text
+
+
+def test_pip_private_index_reaches_rollback_installs(pip_repo_factory, pip_env):
+    repo = pip_repo_factory(
+        "privrevert",
+        requirements=PRIVATE_REQS,
+        installed={"requests": "2.31.0", "rich": "13.4.0"},
+        resolve={"requests": "2.32.0", "rich": "13.9.4"},
+        exits={"check": 1},
+    )
+    result = sweep_repo(repo, "privrevert", "dep-sweep-test")
+    assert result.status == STATE_REVERTED
+    restores = [t for _, t in _reqfile_blocks(pip_env, "privrevert") if "==2.31.0" in t]
+    assert restores, "rollback must reinstall the old version"
+    for text in restores:
+        assert "--index-url https://pypi.corp.example/simple" in text
 
 
 def test_pep621_pyproject_project_is_swept(pip_repo_factory, pip_env):
