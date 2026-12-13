@@ -8,6 +8,27 @@ For npm and pnpm, depsweep tries updates within the declared version ranges in t
 
 A passing check only covers what the project tests. Read the [limitations](#limitations) before applying changes. Nothing is pushed. Requires Python 3.11 or newer.
 
+## Try the review checklist offline
+
+From the checkout root, run this on a fictional report. No install or sweep needed.
+
+    python examples/review_holds.py examples/held-report.json
+
+It prints a Markdown checklist:
+
+    ## storefront (npm, branch-left)
+    ### exact pin
+    - [ ] receipt-kit: 1.5.0 (unchanged)
+    ### Reverted by bisection
+    - [ ] cart-rules: 2.3.0 -> 2.4.0
+
+    ## Skipped or failed repos (excluded from checklist)
+    - warehouse (skipped): dirty worktree
+
+Check whether `receipt-kit` still needs its pin. Test `cart-rules` 2.4.0 on
+its own: the other update passed without it. Retry `warehouse` once its
+worktree is clean. You can also [review your own saved report](#review-held-dependencies-offline).
+
 ## Quick start
 
 Needs Python 3.11 or newer as `python3`, plus git. npm or pnpm only for the
@@ -181,6 +202,21 @@ With `--html PATH` the same data lands in one self-contained HTML file:
 summary table, per-repo detail, and the full upgrade lists. Inline CSS only,
 no scripts, no external assets. A 50-repo sweep stays under 15KB, so the
 report is cheap to keep next to a run log.
+
+### Review held dependencies offline
+
+From this checkout, turn a saved `--json` report into a Markdown checklist:
+
+    python examples/review_holds.py report.json > review.md
+
+Use `-` instead of the filename to read standard input. The script only reads
+report data. It never scans repos, checks registries or installs packages.
+
+Review `held` entries by repo and reason. Check whether a pin or range is
+still needed. An unchanged or missing version is not a proposed upgrade.
+For `branch-left` repos, investigate packages isolated by bisection separately.
+Upgrades and majors are omitted. Skipped, errored and fully reverted repos
+appear separately with their reasons, even when the checklist is empty.
 
 ## Safety rules
 
