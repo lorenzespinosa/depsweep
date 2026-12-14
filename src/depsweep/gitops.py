@@ -67,6 +67,11 @@ def commit_all(repo: Path, message: str) -> bool:
     return _git(repo, "commit", "-q", "-m", message).returncode == 0
 
 
+def is_ignored(repo: Path, path: str) -> bool:
+    """True when git ignores ``path`` in this working tree."""
+    return _git(repo, "check-ignore", "--quiet", "--", path).returncode == 0
+
+
 def ls_files(repo: Path, *paths: str) -> str:
     """Paths git tracks under the given subtrees (empty when none)."""
     return _git(repo, "ls-files", "--", *paths).stdout
