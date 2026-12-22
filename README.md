@@ -277,8 +277,8 @@ tests, plain reports, safe defaults.
 
 ## Support and contact
 
-Built and maintained by Lorenz Leslie Espinosa, IT systems and automation
-consultant. For help setting this up, a review of your automations, or
+Built and maintained by Lorenz Leslie Espinosa, AI automation engineer.
+For help setting this up, a review of your automations, or
 ongoing support, visit [lorenzespinosa.com](https://lorenzespinosa.com).
 Please leave client names and confidential details out of a first message.
 
